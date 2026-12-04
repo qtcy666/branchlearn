@@ -2,11 +2,12 @@ import { useEffect } from 'react'
 
 interface Props {
   onEnter: () => void
+  onNew: () => void
   onImport: () => void
 }
 
 const STEPS = [
-  { n: '01', title: '导入树', desc: '在 DeepWorks 里拆好再粘进来' },
+  { n: '01', title: '拆成树', desc: '输入课程名，AI 帮你拆' },
   { n: '02', title: '标状态', desc: '没开始 / 在学 / 会了' },
   { n: '03', title: '定今天', desc: '打开就知道该动哪块' },
 ]
@@ -88,7 +89,7 @@ function MiniApp() {
   )
 }
 
-export function LandingView({ onEnter, onImport }: Props) {
+export function LandingView({ onEnter, onNew, onImport }: Props) {
   // 初始页固定一屏，进入期间锁掉页面滚动
   useEffect(() => {
     const previous = document.body.style.overflow
@@ -163,16 +164,19 @@ export function LandingView({ onEnter, onImport }: Props) {
             </ul>
 
             <div className="landing-actions">
-              <button type="button" className="landing-cta" onClick={onImport}>
-                从 DeepWorks 导入
+              <button type="button" className="landing-cta" onClick={onNew}>
+                开始拆解
                 <span aria-hidden="true">→</span>
+              </button>
+              <button type="button" className="landing-ghost landing-ghost-lg" onClick={onImport}>
+                已有树的 JSON？导入
               </button>
               <button type="button" className="landing-ghost landing-ghost-lg" onClick={onEnter}>
                 看看我的课程
               </button>
             </div>
 
-            <p className="landing-hint">先在 DeepWorks 里拆树，再导入这里；不用注册，数据只存在本机</p>
+            <p className="landing-hint">输入课程名就能生成一棵树；不用注册，数据只存在本机</p>
           </div>
 
           <div className="landing-art">

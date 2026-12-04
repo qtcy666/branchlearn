@@ -8,6 +8,7 @@ import { LandingView } from './components/LandingView'
 import { TreeWorkspace } from './components/TreeWorkspace'
 import { ReadOnlyView } from './components/ReadOnlyView'
 import { NewTreeDialog } from './components/NewTreeDialog'
+import { AIGenerateDialog } from './components/AIGenerateDialog'
 import { NoticeBar } from './components/NoticeBar'
 import { Onboarding } from './components/Onboarding'
 
@@ -21,6 +22,8 @@ export default function App() {
 
   const [route, setRoute] = useState<Route>(() => parseRoute())
   const [dialogOpen, setDialogOpen] = useState(false)
+  // 从落地页点「开始拆解」时，直接打开 AI 生成对话框
+  const [aiOpen, setAiOpen] = useState(false)
   // 是否已经进入课程列表：只存在内存里，刷新即回到初始页
   const [entered, setEntered] = useState(false)
   // 从落地页点「从 DeepWorks 导入」时，进入列表后自动打开导入框
@@ -118,6 +121,7 @@ export default function App() {
         <main className="main landing-main">
           <LandingView
             onEnter={() => setEntered(true)}
+            onNew={() => setAiOpen(true)}
             onImport={() => {
               setEntered(true)
               setAutoImport(true)
@@ -125,6 +129,9 @@ export default function App() {
           />
         </main>
 
+        {aiOpen && (
+          <AIGenerateDialog onClose={() => setAiOpen(false)} onApplied={(id) => goTree(id)} />
+        )}
         {dialogOpen && (
           <NewTreeDialog onClose={() => setDialogOpen(false)} onCreated={(id) => goTree(id)} />
         )}

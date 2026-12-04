@@ -4,6 +4,7 @@ import { computeProgress } from '../lib/status'
 import { useTreeStore } from '../store/useTreeStore'
 import type { Template } from '../data/templates'
 import { EmptyState } from './EmptyState'
+import { AIGenerateDialog } from './AIGenerateDialog'
 import { ConfirmDialog } from './ConfirmDialog'
 import { ImportDialog } from './ImportDialog'
 
@@ -44,6 +45,7 @@ export function HomeView({
 
   const [managing, setManaging] = useState(false)
   const [importOpen, setImportOpen] = useState(false)
+  const [aiOpen, setAiOpen] = useState(false)
 
   useEffect(() => {
     if (!autoOpenImport) return
@@ -127,6 +129,7 @@ export function HomeView({
           onCreate={onNew}
           onUseTemplate={onUseTemplate}
           onImport={() => setImportOpen(true)}
+          onAIGenerate={() => setAiOpen(true)}
         />
       ) : (
       <section className="home">
@@ -168,13 +171,20 @@ export function HomeView({
           </button>
           <button
             type="button"
-            className="btn btn-primary btn-sm"
+            className="btn btn-ghost btn-sm"
             onClick={() => setImportOpen(true)}
           >
-            从 DeepWorks 导入
+            从 JSON 导入
           </button>
           <button type="button" className="btn btn-ghost btn-sm" onClick={onNew}>
             新建一棵树
+          </button>
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            onClick={() => setAiOpen(true)}
+          >
+            用 AI 生成
           </button>
         </div>
       </div>
@@ -274,6 +284,9 @@ export function HomeView({
       )}
       {undoToast}
       {importOpen && <ImportDialog onClose={() => setImportOpen(false)} />}
+      {aiOpen && (
+        <AIGenerateDialog onClose={() => setAiOpen(false)} onApplied={onOpen} />
+      )}
     </>
   )
 }
