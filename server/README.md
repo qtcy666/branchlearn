@@ -1,4 +1,4 @@
-> **提交版说明**：本目录是开发期的本地联调服务，**不是作品主链路**。作品的生成与校验在 DeepWorks 内完成，网页通过「从 DeepWorks 导入」接收 JSON。保留此目录仅用于离线演示与回归测试。
+> **说明**：本目录是网页内 AI 生成的云函数源码（腾讯云 SCF Web 函数），部署后由前端 `VITE_AI_API` 直连；本地 `node index.js` 可用于离线联调。
 
 # AI 填充服务
 
@@ -96,6 +96,15 @@ VITE_FILL_API=http://localhost:8788
 | `node` | `{done,total,node}` | 逐节点推进，前端映射成进度 |
 | `done` | `{tree,cached}` | 完整契约树（`version/root`） |
 | `error` | `{code,message,errors}` | 已开始 SSE 后的失败 |
+
+**对话修改（多轮）**：同一个接口支持带原树修改——请求体加 `baseTree` 与 `instruction`，`topic` 可省略：
+
+```json
+{ "baseTree": { "version": 1, "root": { "...": "..." } }, "instruction": "第三章再拆细一点，每章加一个自测" }
+```
+
+模型会以 `baseTree` 为底、只改要求涉及的部分，返回同一契约的完整树；`instruction` 上限 120 字。
+`GET /health` 的 `features` 字段会包含 `modify`，前端据此显示「对话修改」入口。
 
 新增环境变量（不填则复用对应的 `FILL_*`）：
 

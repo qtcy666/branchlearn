@@ -112,8 +112,7 @@ function parseChunk(chunk: string): ParsedEvent {
 }
 
 async function* streamOnce(
-  topic: string,
-  goal: string,
+  body: Record<string, unknown>,
   outer?: AbortSignal,
 ): AsyncGenerator<GenerateEvent> {
   const controller = new AbortController()
@@ -131,7 +130,7 @@ async function* streamOnce(
     const res = await fetch(`${AI_BASE}/generate`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ topic, goal }),
+      body: JSON.stringify(body),
       signal: controller.signal,
     })
 
@@ -194,9 +193,8 @@ async function* streamOnce(
 /**
  * 真接口版生成器。事件形状与 mockGenerate 完全一致，UI 不需要分支。
  */
-export async function* generateTree(
-  topic: string,
-  goal = '',
+async function* runWithRetry(
+  body: Record<string, unknown>,
   signal?: AbortSignal,
 ): AsyncGenerator<GenerateEvent> {
   if (!AI_ENABLED) throw new AiError('AI 服务未配置', 0)
@@ -206,7 +204,7 @@ export async function* generateTree(
 
   for (let attempt = 0; attempt <= MAX_RETRY; attempt += 1) {
     try {
-      yield* streamOnce(topic, goal, signal)
+      yield* streamOnce(body, signal)
       return
     } catch (e) {
       if ((e as Error)?.name === 'AbortError') throw e
@@ -222,4 +220,45 @@ export async function* generateTree(
   }
 
   throw lastError ?? new AiError('生成失败，请重试', 0)
+}
+
+export async function* generateTree(
+  topic: string,
+  goal = '',
+  signal?: AbortSignal,
+): AsyncGenerator<GenerateEvent> {
+  yield* runWithRetry({ topic, goal }, signal)
+}
+
+/**
+ * 对话修改：以现有树为底，按一句要求让模型输出完整的新树。
+ * 与生成共用同一个 SSE 接口，服务端用 baseTree + instruction 区分模式。
+ */
+export async function* modifyTree(
+  baseTree: SchemaTree,
+  instruction: string,
+  signal?: AbortSignal,
+): AsyncGenerator<GenerateEvent> {
+  yield* runWithRetry({ baseTree, instruction }, signal)
+}
+
+let modifySupport: boolean | null = null
+
+/**
+ * 探测后端是否支持对话修改（/health 的 features 含 modify）。
+ * 旧版云函数没有该字段——此时前端隐藏入口，避免把树改坏。
+ */
+export async function supportsModify(): Promise<boolean> {
+  if (!AI_ENABLED) return false
+  if (modifySupport !== null) return modifySupport
+  try {
+    const res = await fetch(`${AI_BASE}/health`)
+    if (!res.ok) return false
+    const data = (await res.json()) as { features?: unknown }
+    modifySupport = Array.isArray(data.features) && data.features.includes('modify')
+    return modifySupport
+  } catch {
+    // 网络问题不缓存结果，下次打开对话框再试
+    return false
+  }
 }

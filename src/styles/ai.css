@@ -262,3 +262,28 @@
     width: 94vw;
   }
 }
+
+/* ---- 对话修改 ---- */
+
+.ai-gen-chat {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--line);
+}
+
+.ai-gen-chat-meta {
+  margin: 0 0 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.ai-gen-chat-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.ai-gen-chat-row .ai-fill-input {
+  flex: 1;
+  min-width: 0;
+}

@@ -109,6 +109,7 @@ const server = http.createServer(async (req, res) => {
       aiModel: g.model,
       aiMock: g.mock,
       keySet: Boolean(g.key),
+      features: ["generate", "modify"],
     });
     return;
   }
@@ -130,7 +131,20 @@ const server = http.createServer(async (req, res) => {
 
     const topic = typeof body.topic === "string" ? body.topic.trim() : "";
     const goal = typeof body.goal === "string" ? body.goal.trim().slice(0, 40) : "";
-    if (!topic || topic.length > 40) {
+    const instruction =
+      typeof body.instruction === "string" ? body.instruction.trim() : "";
+    const baseTree =
+      body.baseTree && typeof body.baseTree === "object" && body.baseTree.root
+        ? body.baseTree
+        : null;
+    const modifying = Boolean(baseTree && instruction);
+
+    if (modifying) {
+      if (instruction.length > 120) {
+        send(res, 400, { error: "invalid_instruction", message: "修改要求要在 120 字以内" });
+        return;
+      }
+    } else if (!topic || topic.length > 40) {
       send(res, 400, { error: "invalid_topic", message: "课程名要 1–40 个字" });
       return;
     }
@@ -154,11 +168,14 @@ const server = http.createServer(async (req, res) => {
     });
 
     try {
-      const { tree, cached } = await gen.generateTree(topic, goal);
+      const { tree, cached } = modifying
+        ? await gen.modifyTree(baseTree, instruction)
+        : await gen.generateTree(topic, goal);
       if (closed) return;
 
       const nodes = gen.flattenNodes(tree.root);
-      res.write(`event: progress\ndata: ${JSON.stringify({ done: 0, total: nodes.length })}\n\n`);
+      const label = modifying ? "正在按你的要求修改" : "正在生成";
+      res.write(`event: progress\ndata: ${JSON.stringify({ done: 0, total: nodes.length, label })}\n\n`);
 
       for (let i = 0; i < nodes.length; i += 1) {
         if (closed) return;

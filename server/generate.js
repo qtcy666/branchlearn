@@ -70,6 +70,23 @@ function buildMockTree(topic) {
   return { version: 1, root };
 }
 
+/** mock 修改：在第一章下追加一个示范节点，用于本地联调 diff 与多轮对话。 */
+function buildMockModify(baseTree, instruction) {
+  const tree = JSON.parse(JSON.stringify(baseTree));
+  const chapter = tree.root && tree.root.children && tree.root.children[0];
+  if (chapter) {
+    if (!Array.isArray(chapter.children)) chapter.children = [];
+    chapter.children.push({
+      id: `n-mod-${chapter.children.length}`,
+      title: short(instruction, 12) || "示例修改",
+      summary: "",
+      meta: { progress: "0/0" },
+      children: [],
+    });
+  }
+  return tree;
+}
+
 /* ---------- 提示词 ---------- */
 
 function buildMessages(topic, goal, errors) {
@@ -102,6 +119,40 @@ function buildMessages(topic, goal, errors) {
   ];
 }
 
+/**
+ * 对话修改的提示词：输入「当前树 + 修改要求」，输出完整的修改后树。
+ * 关键是要求「未涉及的节点保持原样」，这样 diff 才是用户预期的那一小块。
+ */
+function buildModifyMessages(baseTree, instruction, errors) {
+  const system = [
+    "你是课程知识树编辑助手，只输出一个 JSON 对象，不要 Markdown 代码块，不要解释。",
+    "输入：① 当前树 JSON（契约：version/root，固定 3 层：课程 → 章 → 知识点）② 修改要求。",
+    "输出：修改后的完整树 JSON，结构与输入相同。",
+    "约束：",
+    "- 未要求改动的节点保持原样（标题、层级都不动），只改要求涉及的部分；",
+    "- 固定 3 层，总节点 20–35 个；每个节点最多 8 个子节点；",
+    "- title 不超过 14 个汉字，不带「第一章」「1.」这类编号；",
+    "- summary 不超过 20 个汉字，可以为空字符串；",
+    "- id 只能用小写字母、数字、连字符，新增节点用自己的新 id，且全局唯一；",
+    "- 只做要求里的事，不要顺手改无关章节。",
+  ].join("\n");
+
+  const user = [
+    `当前树 JSON：\n${JSON.stringify(baseTree)}`,
+    `修改要求：${instruction}`,
+    errors && errors.length
+      ? `上次输出有以下问题，请逐条修正后重新输出完整 JSON：\n- ${errors.join("\n- ")}`
+      : "",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+
+  return [
+    { role: "system", content: system },
+    { role: "user", content: user },
+  ];
+}
+
 function parseJson(text) {
   const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
   const raw = fenced ? fenced[1] : text;
@@ -113,7 +164,7 @@ function parseJson(text) {
 
 /* ---------- 模型调用 ---------- */
 
-async function callModel(topic, goal, errors) {
+async function callModel(messages) {
   const c = cfg();
   if (!c.key) {
     const e = new Error("服务端未配置模型 Key");
@@ -133,7 +184,7 @@ async function callModel(topic, goal, errors) {
       },
       body: JSON.stringify({
         model: c.model,
-        messages: buildMessages(topic, goal, errors),
+        messages,
         response_format: { type: "json_object" },
         temperature: 0.5,
         max_tokens: 3000,
@@ -187,7 +238,7 @@ async function generateTree(topic, goal) {
 
   for (let attempt = 0; attempt <= MAX_RETRY; attempt += 1) {
     try {
-      const tree = await callModel(topic, goal, lastErrors);
+      const tree = await callModel(buildMessages(topic, goal, lastErrors));
       const result = validateTree(tree);
       if (result.ok) {
         cache.set(cacheKey, { tree, at: Date.now() });
@@ -208,6 +259,46 @@ async function generateTree(topic, goal) {
   throw lastError || new Error("生成失败");
 }
 
+/**
+ * 带对话修改：以现有树为底，按一句修改要求输出完整的新树。
+ * 不读缓存——同一棵树改两次的结果不应互相复用。
+ * @returns {Promise<{tree: object, cached: boolean}>}
+ */
+async function modifyTree(baseTree, instruction) {
+  const c = cfg();
+  if (c.mock) return { tree: buildMockModify(baseTree, instruction), cached: false };
+
+  const baseCheck = validateTree(baseTree);
+  if (!baseCheck.ok) {
+    const e = new Error("当前树结构不合法，无法交给 AI 修改");
+    e.status = 422;
+    e.errors = baseCheck.errors;
+    throw e;
+  }
+
+  let lastErrors = [];
+  let lastError = null;
+
+  for (let attempt = 0; attempt <= MAX_RETRY; attempt += 1) {
+    try {
+      const tree = await callModel(buildModifyMessages(baseTree, instruction, lastErrors));
+      const result = validateTree(tree);
+      if (result.ok) return { tree, cached: false };
+      lastErrors = result.errors;
+      lastError = Object.assign(new Error("模型输出结构不合法"), {
+        status: 422,
+        errors: lastErrors,
+      });
+    } catch (e) {
+      lastError = e;
+    }
+
+    if (attempt < MAX_RETRY) await sleep(600 * (attempt + 1));
+  }
+
+  throw lastError || new Error("修改失败");
+}
+
 function flattenNodes(root) {
   const rows = [];
   const walk = (node, depth) => {
@@ -218,4 +309,4 @@ function flattenNodes(root) {
   return rows;
 }
 
-module.exports = { cfg, generateTree, flattenNodes, buildMockTree, cache };
+module.exports = { cfg, generateTree, modifyTree, flattenNodes, buildMockTree, cache };

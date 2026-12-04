@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { Tree } from '../types/tree'
 import { useTreeStore } from '../store/useTreeStore'
 import { mockGenerate, schemaToTree } from '../lib/aiGenerate'
-import { AI_ENABLED, generateTree } from '../lib/aiClient'
+import { AI_ENABLED, generateTree, modifyTree, supportsModify } from '../lib/aiClient'
 import { diffTrees, flattenDiff, type DiffKind, type TreeDiff } from '../lib/treeDiff'
 import type { SchemaTree } from '../lib/treeSchema'
 
@@ -42,7 +42,25 @@ export function AIGenerateDialog({ onClose, tree = null, onApplied }: Props) {
   const [diff, setDiff] = useState<TreeDiff | null>(null)
   const [error, setError] = useState('')
 
+  /* 对话修改 */
+  const [canModify, setCanModify] = useState(false)
+  const [phase, setPhase] = useState<'create' | 'modify'>('create')
+  const [instruction, setInstruction] = useState('')
+  const [lastInstruction, setLastInstruction] = useState('')
+  const [round, setRound] = useState(0)
+
   const controller = useRef<AbortController | null>(null)
+
+  useEffect(() => {
+    if (!AI_ENABLED) return
+    let alive = true
+    void supportsModify().then((ok) => {
+      if (alive) setCanModify(ok)
+    })
+    return () => {
+      alive = false
+    }
+  }, [])
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -60,7 +78,8 @@ export function AIGenerateDialog({ onClose, tree = null, onApplied }: Props) {
   const cancel = () => {
     controller.current?.abort()
     controller.current = null
-    setStage('idle')
+    // 修改中途停止：回到预览，保住已经生成的那一版
+    setStage(phase === 'modify' && schema ? 'preview' : 'idle')
   }
 
   const start = async () => {
@@ -76,11 +95,14 @@ export function AIGenerateDialog({ onClose, tree = null, onApplied }: Props) {
     controller.current = ac
 
     setStage('loading')
+    setPhase('create')
     setError('')
     setSchema(null)
     setDiff(null)
     setDone(0)
     setTotal(0)
+    setRound(0)
+    setLastInstruction('')
 
     try {
       const stream = AI_ENABLED
@@ -102,6 +124,49 @@ export function AIGenerateDialog({ onClose, tree = null, onApplied }: Props) {
       if ((err as Error).name === 'AbortError') return
       setError((err as Error).message || '生成失败，请重试。')
       setStage('error')
+    }
+  }
+
+  /**
+   * 对话修改：以当前预览为底，按一句要求让 AI 改一版。
+   * diff 只显示本轮相对上一版的增量；应用时仍整体替换这棵树。
+   */
+  const startModify = async () => {
+    if (!schema || !canModify) return
+    const text = instruction.trim()
+    if (!text) return
+
+    controller.current?.abort()
+    const ac = new AbortController()
+    controller.current = ac
+
+    const baseTree = schemaToTree(schema, tree?.description ?? '')
+
+    setStage('loading')
+    setPhase('modify')
+    setError('')
+    setDone(0)
+    setTotal(0)
+
+    try {
+      for await (const event of modifyTree(schema, text, ac.signal)) {
+        if (ac.signal.aborted) return
+        if (event.type === 'progress') {
+          setDone(event.done)
+          setTotal(event.total)
+        } else {
+          setSchema(event.tree)
+          setDiff(diffTrees(baseTree, event.tree))
+          setRound((value) => value + 1)
+          setLastInstruction(text)
+          setInstruction('')
+          setStage('preview')
+        }
+      }
+    } catch (err) {
+      if ((err as Error).name === 'AbortError') return
+      setError((err as Error).message || '修改失败，请重试。')
+      setStage('preview')
     }
   }
 
@@ -142,7 +207,9 @@ export function AIGenerateDialog({ onClose, tree = null, onApplied }: Props) {
           {tree ? `先生成预览，确认后再替换「${tree.title}」。` : '先生成预览，确认后再加入课程列表。'}
         </p>
         <p className="dialog-note">
-          输入课程名，AI 联网拆成三层树；生成后先看预览，确认后才加入课程列表。
+          {canModify
+            ? '输入课程名生成三层树；预览里可以继续对话修改，确认后才加入课程列表。'
+            : '输入课程名，AI 联网拆成三层树；生成后先看预览，确认后才加入课程列表。'}
         </p>
 
         {(stage === 'idle' || stage === 'error') && (
@@ -186,9 +253,11 @@ export function AIGenerateDialog({ onClose, tree = null, onApplied }: Props) {
               <i style={{ width: `${percent}%` }} />
             </div>
             <p className="ai-fill-note">
-              {AI_ENABLED
-                ? '模型生成通常需要 10–30 秒，可以点「停止」取消。'
-                : '这是本地 mock，不会联网，也不会产生费用。'}
+              {!AI_ENABLED
+                ? '这是本地 mock，不会联网，也不会产生费用。'
+                : phase === 'modify'
+                  ? '正在按你的要求修改，通常需要 10–30 秒，可以点「停止」取消。'
+                  : '模型生成通常需要 10–30 秒，可以点「停止」取消。'}
             </p>
             <div className="dialog-actions">
               <button type="button" className="btn btn-ghost" onClick={cancel}>
@@ -230,8 +299,44 @@ export function AIGenerateDialog({ onClose, tree = null, onApplied }: Props) {
             </div>
 
             <p className="ai-fill-note">
-              应用后会生成新节点并标记来源为 AI，坐标和布局仍由本地计算。
+              {round > 0
+                ? '当前显示的是与上一版的差异；应用后仍会整体替换这棵树。'
+                : '应用后会生成新节点并标记来源为 AI，坐标和布局仍由本地计算。'}
             </p>
+
+            {error && <p className="ai-fill-error">{error}</p>}
+
+            {canModify && (
+              <div className="ai-gen-chat">
+                <label className="ai-fill-label" htmlFor="ai-gen-instruction">
+                  继续对话修改{round > 0 ? `（已改 ${round} 轮）` : ''}
+                </label>
+                {round > 0 && (
+                  <p className="ai-gen-chat-meta">上次要求：{lastInstruction}</p>
+                )}
+                <div className="ai-gen-chat-row">
+                  <input
+                    id="ai-gen-instruction"
+                    className="ai-fill-input"
+                    value={instruction}
+                    onChange={(event) => setInstruction(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') void startModify()
+                    }}
+                    placeholder="例如：第三章再拆细一点，每章加一个自测"
+                    maxLength={120}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    onClick={() => void startModify()}
+                    disabled={!instruction.trim()}
+                  >
+                    改一版
+                  </button>
+                </div>
+              </div>
+            )}
 
             <div className="dialog-actions">
               <button type="button" className="btn btn-ghost" onClick={() => setStage('idle')}>
@@ -249,6 +354,11 @@ export function AIGenerateDialog({ onClose, tree = null, onApplied }: Props) {
             <p className="ai-gen-done" role="status" aria-live="polite">
               已应用。需要还原的话，点「撤销」即可回到应用前。
             </p>
+            {canModify && (
+              <p className="ai-fill-note">
+                想继续改？点「撤销」回到预览，就能继续对话修改。
+              </p>
+            )}
             <div className="dialog-actions">
               <button type="button" className="btn btn-ghost" onClick={revert}>
                 撤销
