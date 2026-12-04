@@ -5,7 +5,7 @@ import { HeroIllustration } from './HeroIllustration'
 interface Props {
   onCreate: () => void
   onUseTemplate: (template: Template) => void
-  onAIGenerate: () => void
+  onImport: () => void
 }
 
 const FEATURES = [
@@ -23,7 +23,7 @@ const FEATURES = [
   },
 ]
 
-export function EmptyState({ onCreate, onUseTemplate, onAIGenerate }: Props) {
+export function EmptyState({ onCreate, onUseTemplate, onImport }: Props) {
   const templateRef = useRef<HTMLDivElement>(null)
 
   return (
@@ -35,16 +35,16 @@ export function EmptyState({ onCreate, onUseTemplate, onAIGenerate }: Props) {
             把一门课，拆成今天能<span className="hl">做完</span>的小事
           </h1>
           <p className="empty-lead">
-            「我要学好线性代数」太大了，大到不知道从哪下手。拆成一棵树，标出哪里会了、哪里还空着，
-            打开页面它直接告诉你现在该做哪一块。
+            「我要学好线性代数」太大了，大到不知道从哪下手。在 DeepWorks 里把课程拆成一棵树，
+            导入这里，标出哪里会了、哪里还空着，打开页面它直接告诉你现在该做哪一块。
           </p>
 
           <div className="empty-actions">
-            <button type="button" className="btn btn-primary btn-lg" onClick={onCreate}>
-              新建一棵树
+            <button type="button" className="btn btn-primary btn-lg" onClick={onImport}>
+              从 DeepWorks 导入
             </button>
-            <button type="button" className="btn btn-ghost btn-lg" onClick={onAIGenerate}>
-              用 AI 生成
+            <button type="button" className="btn btn-ghost btn-lg" onClick={onCreate}>
+              新建一棵树
             </button>
             <button
               type="button"

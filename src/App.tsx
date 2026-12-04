@@ -23,6 +23,8 @@ export default function App() {
   const [dialogOpen, setDialogOpen] = useState(false)
   // 是否已经进入课程列表：只存在内存里，刷新即回到初始页
   const [entered, setEntered] = useState(false)
+  // 从落地页点「从 DeepWorks 导入」时，进入列表后自动打开导入框
+  const [autoImport, setAutoImport] = useState(false)
 
   const handleBack = () => {
     setEntered(true)
@@ -114,7 +116,13 @@ export default function App() {
       <div className="app">
         <NoticeBar />
         <main className="main landing-main">
-          <LandingView onEnter={() => setEntered(true)} onNew={() => setDialogOpen(true)} />
+          <LandingView
+            onEnter={() => setEntered(true)}
+            onImport={() => {
+              setEntered(true)
+              setAutoImport(true)
+            }}
+          />
         </main>
 
         {dialogOpen && (
@@ -143,6 +151,8 @@ export default function App() {
           onNew={() => setDialogOpen(true)}
           onUseTemplate={handleUseTemplate}
           onHome={() => setEntered(false)}
+          autoOpenImport={autoImport}
+          onAutoImportConsumed={() => setAutoImport(false)}
         />
       </main>
 

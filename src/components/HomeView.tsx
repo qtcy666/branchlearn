@@ -6,7 +6,6 @@ import type { Template } from '../data/templates'
 import { EmptyState } from './EmptyState'
 import { ConfirmDialog } from './ConfirmDialog'
 import { ImportDialog } from './ImportDialog'
-import { AIGenerateDialog } from './AIGenerateDialog'
 
 interface Props {
   trees: Tree[]
@@ -14,6 +13,8 @@ interface Props {
   onNew: () => void
   onUseTemplate: (template: Template) => void
   onHome: () => void
+  autoOpenImport?: boolean
+  onAutoImportConsumed?: () => void
 }
 
 function relativeTime(timestamp: number): string {
@@ -29,13 +30,26 @@ function relativeTime(timestamp: number): string {
   return new Date(timestamp).toLocaleDateString('zh-CN')
 }
 
-export function HomeView({ trees, onOpen, onNew, onUseTemplate, onHome }: Props) {
+export function HomeView({
+  trees,
+  onOpen,
+  onNew,
+  onUseTemplate,
+  onHome,
+  autoOpenImport,
+  onAutoImportConsumed,
+}: Props) {
   const deleteTree = useTreeStore((s) => s.deleteTree)
   const notify = useTreeStore((s) => s.notify)
 
   const [managing, setManaging] = useState(false)
   const [importOpen, setImportOpen] = useState(false)
-  const [aiOpen, setAiOpen] = useState(false)
+
+  useEffect(() => {
+    if (!autoOpenImport) return
+    setImportOpen(true)
+    onAutoImportConsumed?.()
+  }, [autoOpenImport, onAutoImportConsumed])
   const [selected, setSelected] = useState<string[]>([])
   const [pendingDelete, setPendingDelete] = useState<string[] | null>(null)
   const [undo, setUndo] = useState<{ trees: Tree[]; message: string } | null>(null)
@@ -65,24 +79,14 @@ export function HomeView({ trees, onOpen, onNew, onUseTemplate, onHome }: Props)
     </div>
   ) : null
 
-  if (trees.length === 0) {
-    return (
-      <>
-        <EmptyState
-          onCreate={onNew}
-          onUseTemplate={onUseTemplate}
-          onAIGenerate={() => setAiOpen(true)}
-        />
-        {aiOpen && <AIGenerateDialog onClose={() => setAiOpen(false)} onApplied={onOpen} />}
-        {undoToast}
-      </>
-    )
-  }
+  const isEmpty = trees.length === 0
 
   const totalNodes = trees.reduce((sum, tree) => sum + countNodes(tree.root), 0)
-  const avgProgress = Math.round(
-    trees.reduce((sum, tree) => sum + computeProgress(tree.root).percent, 0) / trees.length,
-  )
+  const avgProgress = isEmpty
+    ? 0
+    : Math.round(
+        trees.reduce((sum, tree) => sum + computeProgress(tree.root).percent, 0) / trees.length,
+      )
 
   const toggleSelect = (id: string) =>
     setSelected((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]))
@@ -117,7 +121,15 @@ export function HomeView({ trees, onOpen, onNew, onUseTemplate, onHome }: Props)
   }
 
   return (
-    <section className="home">
+    <>
+      {isEmpty ? (
+        <EmptyState
+          onCreate={onNew}
+          onUseTemplate={onUseTemplate}
+          onImport={() => setImportOpen(true)}
+        />
+      ) : (
+      <section className="home">
       <header className="home-hero">
         <div>
           <button type="button" className="home-back" onClick={onHome}>
@@ -156,19 +168,12 @@ export function HomeView({ trees, onOpen, onNew, onUseTemplate, onHome }: Props)
           </button>
           <button
             type="button"
-            className="btn btn-ghost btn-sm"
+            className="btn btn-primary btn-sm"
             onClick={() => setImportOpen(true)}
           >
-            导入 JSON
+            从 DeepWorks 导入
           </button>
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm"
-            onClick={() => setAiOpen(true)}
-          >
-            用 AI 生成
-          </button>
-          <button type="button" className="btn btn-primary btn-sm" onClick={onNew}>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={onNew}>
             新建一棵树
           </button>
         </div>
@@ -265,10 +270,10 @@ export function HomeView({ trees, onOpen, onNew, onUseTemplate, onHome }: Props)
         />
       )}
 
+      </section>
+      )}
       {undoToast}
-
       {importOpen && <ImportDialog onClose={() => setImportOpen(false)} />}
-      {aiOpen && <AIGenerateDialog onClose={() => setAiOpen(false)} onApplied={onOpen} />}
-    </section>
+    </>
   )
 }

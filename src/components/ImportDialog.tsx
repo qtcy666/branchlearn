@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ChangeEvent, type DragEvent } from 'react'
 import { parseImportedTrees } from '../lib/storage'
 import { useTreeStore } from '../store/useTreeStore'
+import { countNodes, type Tree } from '../types/tree'
 
 interface Props {
   onClose: () => void
@@ -8,13 +9,26 @@ interface Props {
 
 type Status = 'idle' | 'success' | 'error'
 
+/** 给 DeepWorks 会话用的一段固定指令，用户复制后只需改课程名。 */
+const DEEPWORKS_INSTRUCTION = `用 study-tree-builder 把「课程名」拆成三层学习树，目标期末复习。
+先读课程大纲作为依据；输出 JSON 后运行校验脚本，把 ok / errors 一起给我。
+只输出结构 JSON，不要输出坐标和颜色。`
+
+function summarize(trees: Tree[]): string {
+  const nodes = trees.reduce((sum, tree) => sum + countNodes(tree.root), 0)
+  return `已导入 ${trees.length} 棵树，共 ${nodes} 个节点。`
+}
+
 export function ImportDialog({ onClose }: Props) {
   const importTrees = useTreeStore((s) => s.importTrees)
   const inputRef = useRef<HTMLInputElement>(null)
+  const textRef = useRef<HTMLTextAreaElement>(null)
 
   const [dragOver, setDragOver] = useState(false)
   const [status, setStatus] = useState<Status>('idle')
   const [message, setMessage] = useState('')
+  const [raw, setRaw] = useState('')
+  const [copied, setCopied] = useState(false)
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -24,35 +38,69 @@ export function ImportDialog({ onClose }: Props) {
     return () => window.removeEventListener('keydown', onKey)
   }, [onClose])
 
+  const accept = (trees: Tree[], failed: number) => {
+    if (trees.length === 0) {
+      setStatus('error')
+      setMessage('没有找到可导入的树。请粘贴 DeepWorks 输出的完整 JSON（含 root 字段）。')
+      return
+    }
+    importTrees(trees)
+    setStatus('success')
+    setMessage(failed > 0 ? `${summarize(trees)}另有 ${failed} 个文件无法识别。` : summarize(trees))
+  }
+
   const handleFiles = async (files: FileList | File[]) => {
-    let imported = 0
+    const trees: Tree[] = []
     let failed = 0
 
     for (const file of Array.from(files)) {
       try {
         const text = await file.text()
         const parsed: unknown = JSON.parse(text)
-        const trees = parseImportedTrees(parsed)
-        if (trees.length === 0) {
+        const found = parseImportedTrees(parsed)
+        if (found.length === 0) {
           failed += 1
           continue
         }
-        imported += importTrees(trees)
+        trees.push(...found)
       } catch {
         failed += 1
       }
     }
 
-    if (imported > 0) {
-      setStatus('success')
-      setMessage(
-        failed > 0
-          ? `已导入 ${imported} 棵树，另有 ${failed} 个文件无法识别。`
-          : `已导入 ${imported} 棵树。`,
-      )
-    } else {
+    accept(trees, failed)
+  }
+
+  const handleText = () => {
+    let text = raw.trim()
+    // 从聊天窗口复制时常带 ```json 围栏，先剥掉，再截取最外层大括号。
+    text = text.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim()
+    const start = text.indexOf('{')
+    const end = text.lastIndexOf('}')
+    if (start >= 0 && end > start) text = text.slice(start, end + 1)
+    if (!text) {
       setStatus('error')
-      setMessage('没有找到可导入的树，请选择「树学」导出的 JSON 文件。')
+      setMessage('先把 DeepWorks 输出的 JSON 粘贴进来。')
+      textRef.current?.focus()
+      return
+    }
+    try {
+      const parsed: unknown = JSON.parse(text)
+      accept(parseImportedTrees(parsed), 0)
+    } catch {
+      setStatus('error')
+      setMessage('这段内容不是合法 JSON。检查是否漏了开头或结尾的大括号，代码块标记不用粘贴。')
+    }
+  }
+
+  const copyInstruction = async () => {
+    try {
+      await navigator.clipboard.writeText(DEEPWORKS_INSTRUCTION)
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 2200)
+    } catch {
+      setStatus('error')
+      setMessage('浏览器拒绝了剪贴板权限，请手动选中示例指令复制。')
     }
   }
 
@@ -72,6 +120,7 @@ export function ImportDialog({ onClose }: Props) {
     setStatus('idle')
     setMessage('')
     setDragOver(false)
+    setRaw('')
   }
 
   return (
@@ -81,18 +130,68 @@ export function ImportDialog({ onClose }: Props) {
         if (event.target === event.currentTarget) onClose()
       }}
     >
-      <div className="dialog" role="dialog" aria-modal="true" aria-labelledby="import-title">
+      <div className="dialog import-dialog" role="dialog" aria-modal="true" aria-labelledby="import-title">
         <h2 id="import-title" className="dialog-title">
-          导入课程
+          从 DeepWorks 导入
         </h2>
         <p className="dialog-desc">
-          把「树学」导出的 JSON 文件拖进来，或点击选择文件。一个文件里可以包含一棵或多棵树。
+          在 DeepWorks 会话里生成学习树，把它输出的 JSON 粘贴到下面；也可以把 `.json`
+          文件拖进来。导入后节点状态全部为「未开始」。
         </p>
 
         {status !== 'success' ? (
           <>
+            <div className="import-steps">
+              <div className="import-step">
+                <span className="import-step-no">1</span>
+                <div>
+                  <p className="import-step-title">在 DeepWorks 里生成</p>
+                  <p className="import-step-desc">
+                    新开会话，选择「树学助教」，把课程大纲作为附件，发送下面这段指令。
+                  </p>
+                  <div className="import-instruction">
+                    <code>{DEEPWORKS_INSTRUCTION}</code>
+                    <button type="button" className="btn btn-ghost btn-xs" onClick={() => void copyInstruction()}>
+                      {copied ? '已复制' : '复制指令'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div className="import-step">
+                <span className="import-step-no">2</span>
+                <div className="import-step-body">
+                  <p className="import-step-title">粘贴它返回的 JSON</p>
+                  <textarea
+                    ref={textRef}
+                    className="import-paste"
+                    value={raw}
+                    onChange={(event) => {
+                      setRaw(event.target.value)
+                      if (status === 'error') setStatus('idle')
+                    }}
+                    placeholder={'{\n  "version": 1,\n  "root": { "id": "discrete-math", "title": "离散数学", "children": [] }\n}'}
+                    spellCheck={false}
+                    aria-label="粘贴 DeepWorks 输出的 JSON"
+                  />
+                  <div className="import-paste-actions">
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={handleText}
+                      disabled={!raw.trim()}
+                    >
+                      导入这段 JSON
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {status === 'error' && <p className="import-error">{message}</p>}
+
             <div
-              className={`import-dropzone${dragOver ? ' is-dragging' : ''}`}
+              className={`import-dropzone import-dropzone-compact${dragOver ? ' is-dragging' : ''}`}
               role="button"
               tabIndex={0}
               aria-label="选择要导入的 JSON 文件"
@@ -107,37 +206,11 @@ export function ImportDialog({ onClose }: Props) {
               onDragLeave={() => setDragOver(false)}
               onDrop={handleDrop}
             >
-              <svg
-                className="import-dropzone-icon"
-                width="36"
-                height="36"
-                viewBox="0 0 32 32"
-                fill="none"
-                aria-hidden="true"
-              >
-                <path
-                  d="M16 26v-7"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                />
-                <path
-                  d="M16 19c-3.4-2.2-6-4.6-6.6-7.2M16 19c0-3.8-.1-6.9-.4-9.4M16 19c3.4-2.2 6-4.6 6.6-7.2"
-                  stroke="currentColor"
-                  strokeWidth="1.8"
-                  strokeLinecap="round"
-                />
-                <circle cx="9.4" cy="11.8" r="2" fill="currentColor" />
-                <circle cx="15.6" cy="9.6" r="2" fill="currentColor" />
-                <circle cx="22.6" cy="11.8" r="2" fill="currentColor" />
-              </svg>
               <span className="import-dropzone-title">
-                {dragOver ? '松开即可导入' : '把 JSON 文件拖到这里'}
+                {dragOver ? '松开即可导入' : '或者，把 JSON 文件拖到这里'}
               </span>
-              <span className="import-dropzone-hint">或点击选择文件（可多选）</span>
+              <span className="import-dropzone-hint">点击选择文件，可多选</span>
             </div>
-
-            {status === 'error' && <p className="import-error">{message}</p>}
 
             <input
               ref={inputRef}

@@ -141,6 +141,9 @@ export function AIGenerateDialog({ onClose, tree = null, onApplied }: Props) {
         <p className="dialog-desc">
           {tree ? `先生成预览，确认后再替换「${tree.title}」。` : '先生成预览，确认后再加入课程列表。'}
         </p>
+        <p className="dialog-note">
+          提交与现场演示请优先使用「从 DeepWorks 导入」；本功能需要配置生成服务，仅作本地联调。
+        </p>
 
         {(stage === 'idle' || stage === 'error') && (
           <>

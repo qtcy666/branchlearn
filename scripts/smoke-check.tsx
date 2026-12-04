@@ -35,7 +35,7 @@ function check(label: string, condition: boolean) {
 // 1) 初始页（默认路由首屏）
 const emptyHtml = renderToString(<App />)
 check('初始页渲染出主标题', emptyHtml.includes('拆成今天做完的小事'))
-check('初始页渲染出引导按钮', emptyHtml.includes('开始拆解'))
+check('初始页渲染出引导按钮', emptyHtml.includes('从 DeepWorks 导入'))
 
 // 2) 从模板创建的树的布局（2D 纵向树的核心算法）
 const template = TEMPLATES[0]
